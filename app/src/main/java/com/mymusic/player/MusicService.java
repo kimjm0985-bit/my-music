@@ -1,6 +1,7 @@
 package com.mymusic.player;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.*;
@@ -10,6 +11,8 @@ import java.util.*;
 public class MusicService extends MediaLibraryService {
  private MediaLibrarySession session;
  private ExoPlayer player;
+ private SharedPreferences folderPrefs;
+ private final SharedPreferences.OnSharedPreferenceChangeListener folderListener=(prefs,key)->{if(Catalog.SELECTED.equals(key))onFoldersChanged();};
  @Override public void onCreate(){
   super.onCreate();
   player=new ExoPlayer.Builder(this).build();
@@ -17,9 +20,20 @@ public class MusicService extends MediaLibraryService {
   player.setHandleAudioBecomingNoisy(true);
   PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   session=new MediaLibrarySession.Builder(this,player,new Callback()).setSessionActivity(pi).build();
+  folderPrefs=Catalog.prefs(this);folderPrefs.registerOnSharedPreferenceChangeListener(folderListener);
  }
  @Override public MediaLibrarySession onGetSession(MediaSession.ControllerInfo c){return session;}
- @Override public void onDestroy(){if(session!=null)session.release();if(player!=null)player.release();super.onDestroy();}
+ private void onFoldersChanged(){
+  if(player==null||session==null)return;
+  player.pause();player.clearMediaItems();
+  List<MediaItem> songs=Catalog.songs(this);Set<String> albums=new HashSet<>(),artists=new HashSet<>();
+  for(MediaItem i:songs){albums.add(String.valueOf(i.mediaMetadata.albumTitle));artists.add(String.valueOf(i.mediaMetadata.artist));}
+  session.notifyChildrenChanged("root",3,null);
+  session.notifyChildrenChanged("all",songs.size()<=100?songs.size():(songs.size()+99)/100,null);
+  session.notifyChildrenChanged("albums",albums.size(),null);
+  session.notifyChildrenChanged("artists",artists.size(),null);
+ }
+ @Override public void onDestroy(){if(folderPrefs!=null)folderPrefs.unregisterOnSharedPreferenceChangeListener(folderListener);if(session!=null)session.release();if(player!=null)player.release();super.onDestroy();}
  private class Callback implements MediaLibrarySession.Callback {
   @Override public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(MediaLibrarySession s,MediaSession.ControllerInfo c,LibraryParams p){
    return Futures.immediateFuture(LibraryResult.ofItem(Catalog.folder("root","My Music"),p));
