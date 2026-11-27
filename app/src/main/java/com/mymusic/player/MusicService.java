@@ -1,7 +1,6 @@
 package com.mymusic.player;
 import android.app.PendingIntent;
 import android.content.Intent;
-import androidx.annotation.Nullable;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.*;
@@ -22,10 +21,10 @@ public class MusicService extends MediaLibraryService {
  @Override public MediaLibrarySession onGetSession(MediaSession.ControllerInfo c){return session;}
  @Override public void onDestroy(){if(session!=null)session.release();if(player!=null)player.release();super.onDestroy();}
  private class Callback implements MediaLibrarySession.Callback {
-  @Override public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(MediaLibrarySession s,MediaSession.ControllerInfo c,@Nullable LibraryParams p){
+  @Override public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(MediaLibrarySession s,MediaSession.ControllerInfo c,LibraryParams p){
    return Futures.immediateFuture(LibraryResult.ofItem(Catalog.folder("root","My Music"),p));
   }
-  @Override public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetChildren(MediaLibrarySession s,MediaSession.ControllerInfo c,String id,int page,int size,@Nullable LibraryParams p){
+  @Override public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetChildren(MediaLibrarySession s,MediaSession.ControllerInfo c,String id,int page,int size,LibraryParams p){
    List<MediaItem> list=new ArrayList<>();
    if(id.equals("root")){list.add(Catalog.folder("all","전체 음악"));list.add(Catalog.folder("albums","앨범"));list.add(Catalog.folder("artists","아티스트"));}
    else if(id.equals("all")){List<MediaItem> songs=Catalog.songs(MusicService.this);for(int i=0;i<songs.size();i+=100)list.add(Catalog.folder("batch:"+i,(i+1)+" - "+Math.min(i+100,songs.size())));if(songs.size()<=100)list=songs;}
@@ -48,11 +47,11 @@ public class MusicService extends MediaLibraryService {
    if(requested.size()==1){List<MediaItem> all=Catalog.songs(MusicService.this);for(int i=0;i<all.size();i++)if(all.get(i).mediaId.equals(requested.get(0).mediaId))return Futures.immediateFuture(new MediaSession.MediaItemsWithStartPosition(all,i,pos));}
    return Futures.transform(onAddMediaItems(s,c,requested),items->new MediaSession.MediaItemsWithStartPosition(items,start,pos),MoreExecutors.directExecutor());
   }
-  @Override public ListenableFuture<LibraryResult<Void>> onSearch(MediaLibrarySession s,MediaSession.ControllerInfo c,String q,@Nullable LibraryParams p){
+  @Override public ListenableFuture<LibraryResult<Void>> onSearch(MediaLibrarySession s,MediaSession.ControllerInfo c,String q,LibraryParams p){
    s.notifySearchResultChanged(c,q,Catalog.search(MusicService.this,q).size(),p);
    return Futures.immediateFuture(LibraryResult.ofVoid());
   }
-  @Override public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetSearchResult(MediaLibrarySession s,MediaSession.ControllerInfo c,String q,int page,int size,@Nullable LibraryParams p){
+  @Override public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetSearchResult(MediaLibrarySession s,MediaSession.ControllerInfo c,String q,int page,int size,LibraryParams p){
    List<MediaItem> list=Catalog.search(MusicService.this,q);int a=(int)Math.min(list.size(),(long)page*size),b=(int)Math.min(list.size(),(long)a+size);return Futures.immediateFuture(LibraryResult.ofItemList(list.subList(a,b),p));
   }
  }
