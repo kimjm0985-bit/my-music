@@ -24,6 +24,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Restore persistent APK signing key
+        shell: bash
+        env:
+          MY_MUSIC_SIGNING_KEY: ${{ secrets.MY_MUSIC_SIGNING_KEY }}
+        run: |
+          if [ -z "$MY_MUSIC_SIGNING_KEY" ]; then
+            echo "::error::Set MY_MUSIC_SIGNING_KEY in repository Actions secrets before building."
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$MY_MUSIC_SIGNING_KEY" | base64 --decode > "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
       - run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
