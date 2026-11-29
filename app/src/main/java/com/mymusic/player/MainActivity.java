@@ -95,11 +95,11 @@ public class MainActivity extends Activity {
  }
  private void showPlaybackSettings(){
   android.content.SharedPreferences prefs=getSharedPreferences(MusicService.RESUME_PREFS,MODE_PRIVATE);
-  boolean[] checked={prefs.getBoolean(MusicService.AUTO_RESUME,true)};
+  boolean[] checked={prefs.getBoolean(MusicService.AUTO_RESUME,true),prefs.getBoolean(MusicService.NORMALIZE,true)};
   new AlertDialog.Builder(this).setTitle("재생 설정")
-   .setMultiChoiceItems(new String[]{"앱 실행 시 자동 이어 듣기"},checked,(dialog,index,value)->checked[index]=value)
+   .setMultiChoiceItems(new String[]{"앱 실행 시 자동 이어 듣기","곡별 음량 자동 보정"},checked,(dialog,index,value)->checked[index]=value)
    .setNegativeButton("취소",null)
-   .setPositiveButton("저장",(dialog,which)->prefs.edit().putBoolean(MusicService.AUTO_RESUME,checked[0]).apply())
+   .setPositiveButton("저장",(dialog,which)->prefs.edit().putBoolean(MusicService.AUTO_RESUME,checked[0]).putBoolean(MusicService.NORMALIZE,checked[1]).apply())
    .show();
  }
  private static class ColorCompat {static final int TRANSPARENT=0;}

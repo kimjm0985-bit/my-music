@@ -1,6 +1,14 @@
 package com.mymusic.player;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.Context;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,11 +26,37 @@ public class MusicService extends MediaLibraryService {
  private SharedPreferences folderPrefs;
  static final String RESUME_PREFS="playback_resume", AUTO_RESUME="auto_resume";
  private SharedPreferences resumePrefs;
+ static final String NORMALIZE="normalize_volume";
+ private final TrackNormalizer.Processor gainProcessor=new TrackNormalizer.Processor();
+ private final ExecutorService analyzer=Executors.newSingleThreadExecutor();
+ private Future<?> analysis;
+ private int analysisGeneration;
+ private String gainTrack="";
+ private final SharedPreferences.OnSharedPreferenceChangeListener normalizeListener=(prefs,key)->{if(NORMALIZE.equals(key))updateNormalization(true);};
+ private void updateNormalization(boolean force){
+  if(player==null||resumePrefs==null)return;
+  MediaItem item=player.getCurrentMediaItem();
+  String id=item==null?"":item.mediaId;
+  if(!force&&id.equals(gainTrack))return;
+  gainTrack=id;
+  int generation=++analysisGeneration;
+  if(analysis!=null)analysis.cancel(true);
+  gainProcessor.setGain(1f);
+  if(id.isEmpty()||!resumePrefs.getBoolean(NORMALIZE,true)||analyzer.isShutdown())return;
+  analysis=analyzer.submit(()->{
+   float gain=TrackNormalizer.gain(this,id);
+   if(Thread.currentThread().isInterrupted())return;
+   handler.post(()->{
+    if(generation==analysisGeneration&&resumePrefs.getBoolean(NORMALIZE,true))gainProcessor.setGain(gain);
+   });
+  });
+ }
  private final Handler handler=new Handler(Looper.getMainLooper());
  private final Runnable resumeTicker=new Runnable(){public void run(){savePlayback(false,false);handler.postDelayed(this,1000);}};
  private final Player.Listener resumeListener=new Player.Listener(){
   @Override public void onEvents(Player p,Player.Events events){
    boolean queueChanged=events.contains(Player.EVENT_TIMELINE_CHANGED);
+   if(queueChanged||events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))updateNormalization(false);
    if(queueChanged||events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)||events.contains(Player.EVENT_POSITION_DISCONTINUITY)||events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)||events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)||events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)||events.contains(Player.EVENT_REPEAT_MODE_CHANGED)){
     savePlayback(queueChanged,false);
    }
@@ -31,7 +65,14 @@ public class MusicService extends MediaLibraryService {
  private final SharedPreferences.OnSharedPreferenceChangeListener folderListener=(prefs,key)->{if(Catalog.SELECTED.equals(key))onFoldersChanged();};
  @Override public void onCreate(){
   super.onCreate();
-  player=new ExoPlayer.Builder(this).build();
+  DefaultRenderersFactory renderers=new DefaultRenderersFactory(this){
+   @Override protected AudioSink buildAudioSink(Context context,boolean enableFloatOutput,boolean enableAudioTrackPlaybackParams){
+    return new DefaultAudioSink.Builder(context).setEnableFloatOutput(false)
+     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+     .setAudioProcessors(new AudioProcessor[]{gainProcessor}).build();
+   }
+  };
+  player=new ExoPlayer.Builder(this,renderers).build();
   player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true);
   player.setHandleAudioBecomingNoisy(true);
   PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
@@ -39,7 +80,9 @@ public class MusicService extends MediaLibraryService {
   folderPrefs=Catalog.prefs(this);folderPrefs.registerOnSharedPreferenceChangeListener(folderListener);
   resumePrefs=getSharedPreferences(RESUME_PREFS,MODE_PRIVATE);
   restorePlayback();
+  resumePrefs.registerOnSharedPreferenceChangeListener(normalizeListener);
   player.addListener(resumeListener);
+  updateNormalization(true);
   handler.postDelayed(resumeTicker,1000);
  }
  private void restorePlayback(){
@@ -99,7 +142,7 @@ public class MusicService extends MediaLibraryService {
   session.notifyChildrenChanged("albums",albums.size(),null);
   session.notifyChildrenChanged("artists",artists.size(),null);
  }
- @Override public void onDestroy(){handler.removeCallbacks(resumeTicker);savePlayback(true,true);if(folderPrefs!=null)folderPrefs.unregisterOnSharedPreferenceChangeListener(folderListener);if(player!=null)player.removeListener(resumeListener);if(session!=null)session.release();if(player!=null)player.release();super.onDestroy();}
+ @Override public void onDestroy(){analysisGeneration++;if(analysis!=null)analysis.cancel(true);analyzer.shutdownNow();if(resumePrefs!=null)resumePrefs.unregisterOnSharedPreferenceChangeListener(normalizeListener);handler.removeCallbacks(resumeTicker);savePlayback(true,true);if(folderPrefs!=null)folderPrefs.unregisterOnSharedPreferenceChangeListener(folderListener);if(player!=null)player.removeListener(resumeListener);if(session!=null)session.release();if(player!=null)player.release();super.onDestroy();}
  private class Callback implements MediaLibrarySession.Callback {
   @Override public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(MediaLibrarySession s,MediaSession.ControllerInfo c,LibraryParams p){
    return Futures.immediateFuture(LibraryResult.ofItem(Catalog.folder("root","My Music"),p));
