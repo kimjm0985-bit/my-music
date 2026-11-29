@@ -63,7 +63,8 @@ public class MainActivity extends Activity {
   LinearLayout top=horizontal();
   TextView mark=text("♫",24,ACCENT,true);mark.setGravity(Gravity.CENTER);mark.setBackground(rounded(TILE,14));top.addView(mark,new LinearLayout.LayoutParams(dp(44),dp(44)));widthGap(top,12);
   LinearLayout brand=vertical();brand.addView(text("MY MUSIC",22,TEXT,true));brand.addView(text("YOUR SOUND. YOUR DRIVE.",10,MUTED,true));top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-  TextView reload=control("↻","음악 새로고침",24,MUTED,PANEL,()->loadLibrary());top.addView(reload,new LinearLayout.LayoutParams(dp(44),dp(44)));root.addView(top);gap(root,16);
+  TextView reload=control("↻","음악 새로고침",24,MUTED,PANEL,()->loadLibrary());top.addView(reload,new LinearLayout.LayoutParams(dp(44),dp(44)));widthGap(top,6);
+  TextView settings=control("⚙","재생 설정",22,MUTED,PANEL,()->showPlaybackSettings());top.addView(settings,new LinearLayout.LayoutParams(dp(44),dp(44)));root.addView(top);gap(root,16);
   LinearLayout card=vertical();card.setPadding(dp(16),dp(14),dp(16),dp(12));card.setBackground(gradient(0xff263b48,0xff1a2430,22));
   TextView tag=text("NOW PLAYING",11,ACCENT,true);tag.setLetterSpacing(.12f);card.addView(tag);gap(card,12);
   LinearLayout hero=horizontal();FrameLayout art=new FrameLayout(this);art.setBackground(gradient(0xff36556a,0xff163f3e,14));art.setClipToOutline(true);
@@ -88,8 +89,18 @@ public class MainActivity extends Activity {
   String permission=Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_AUDIO:Manifest.permission.READ_EXTERNAL_STORAGE;
   if(checkSelfPermission(permission)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{permission},1);else loadLibrary();
   future=new MediaController.Builder(this,new SessionToken(this,new ComponentName(this,MusicService.class))).buildAsync();
-  future.addListener(()->{if(isDestroyed())return;try{player=future.get();player.addListener(listener);refresh();}catch(Exception e){title.setText("재생 서비스 연결 실패");}},this::runOnUiThread);
+  future.addListener(()->{if(isDestroyed())return;try{player=future.get();player.addListener(listener);refresh();
+    if(state==null&&getSharedPreferences(MusicService.RESUME_PREFS,MODE_PRIVATE).getBoolean(MusicService.AUTO_RESUME,true)&&player.getCurrentMediaItem()!=null&&!player.getPlayWhenReady()){player.prepare();player.play();}}catch(Exception e){title.setText("재생 서비스 연결 실패");}},this::runOnUiThread);
   handler.post(ticker);
+ }
+ private void showPlaybackSettings(){
+  android.content.SharedPreferences prefs=getSharedPreferences(MusicService.RESUME_PREFS,MODE_PRIVATE);
+  boolean[] checked={prefs.getBoolean(MusicService.AUTO_RESUME,true)};
+  new AlertDialog.Builder(this).setTitle("재생 설정")
+   .setMultiChoiceItems(new String[]{"앱 실행 시 자동 이어 듣기"},checked,(dialog,index,value)->checked[index]=value)
+   .setNegativeButton("취소",null)
+   .setPositiveButton("저장",(dialog,which)->prefs.edit().putBoolean(MusicService.AUTO_RESUME,checked[0]).apply())
+   .show();
  }
  private static class ColorCompat {static final int TRANSPARENT=0;}
  private void loadLibrary(){if(worker.isShutdown())return;count.setText("불러오는 중");worker.execute(()->{List<MediaItem> data=Catalog.songs(this);runOnUiThread(()->{if(!isDestroyed()){all=data;filter();}});});}

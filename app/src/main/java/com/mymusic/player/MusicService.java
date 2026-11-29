@@ -2,6 +2,10 @@ package com.mymusic.player;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import org.json.JSONArray;
+import org.json.JSONException;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.*;
@@ -12,6 +16,18 @@ public class MusicService extends MediaLibraryService {
  private MediaLibrarySession session;
  private ExoPlayer player;
  private SharedPreferences folderPrefs;
+ static final String RESUME_PREFS="playback_resume", AUTO_RESUME="auto_resume";
+ private SharedPreferences resumePrefs;
+ private final Handler handler=new Handler(Looper.getMainLooper());
+ private final Runnable resumeTicker=new Runnable(){public void run(){savePlayback(false,false);handler.postDelayed(this,1000);}};
+ private final Player.Listener resumeListener=new Player.Listener(){
+  @Override public void onEvents(Player p,Player.Events events){
+   boolean queueChanged=events.contains(Player.EVENT_TIMELINE_CHANGED);
+   if(queueChanged||events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)||events.contains(Player.EVENT_POSITION_DISCONTINUITY)||events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)||events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)||events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)||events.contains(Player.EVENT_REPEAT_MODE_CHANGED)){
+    savePlayback(queueChanged,false);
+   }
+  }
+ };
  private final SharedPreferences.OnSharedPreferenceChangeListener folderListener=(prefs,key)->{if(Catalog.SELECTED.equals(key))onFoldersChanged();};
  @Override public void onCreate(){
   super.onCreate();
@@ -21,11 +37,61 @@ public class MusicService extends MediaLibraryService {
   PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   session=new MediaLibrarySession.Builder(this,player,new Callback()).setSessionActivity(pi).build();
   folderPrefs=Catalog.prefs(this);folderPrefs.registerOnSharedPreferenceChangeListener(folderListener);
+  resumePrefs=getSharedPreferences(RESUME_PREFS,MODE_PRIVATE);
+  restorePlayback();
+  player.addListener(resumeListener);
+  handler.postDelayed(resumeTicker,1000);
  }
+ private void restorePlayback(){
+  String id=resumePrefs.getString("song","");
+  if(id.isEmpty())return;
+  List<MediaItem> catalog=Catalog.songs(this);
+  Map<String,MediaItem> byId=new HashMap<>();
+  for(MediaItem item:catalog)byId.put(item.mediaId,item);
+  if(!byId.containsKey(id))return; // Removed files or excluded folders must not autoplay.
+  List<MediaItem> queue=new ArrayList<>();
+  try{
+   JSONArray saved=new JSONArray(resumePrefs.getString("queue","[]"));
+   for(int i=0;i<saved.length();i++){MediaItem item=byId.get(saved.getString(i));if(item!=null)queue.add(item);}
+  }catch(JSONException ignored){}
+  int index=-1;
+  for(int i=0;i<queue.size();i++)if(queue.get(i).mediaId.equals(id)){index=i;break;}
+  if(index<0){
+   queue=new ArrayList<>(catalog);
+   for(int i=0;i<queue.size();i++)if(queue.get(i).mediaId.equals(id)){index=i;break;}
+  }
+  if(index<0)return;
+  player.setMediaItems(queue,index,Math.max(0,resumePrefs.getLong("position",0)));
+  player.setShuffleModeEnabled(resumePrefs.getBoolean("shuffle",false));
+  player.setRepeatMode(Math.max(0,Math.min(2,resumePrefs.getInt("repeat",0))));
+  // Keep background service startup silent. The phone activity or car's Play command starts playback.
+  player.prepare();
+ }
+ private void savePlayback(boolean queueChanged,boolean sync){
+  if(player==null||resumePrefs==null)return;
+  MediaItem item=player.getCurrentMediaItem();
+  if(item==null)return;
+  long pos=player.getPlaybackState()==Player.STATE_ENDED?0:Math.max(0,player.getCurrentPosition());
+  SharedPreferences.Editor editor=resumePrefs.edit();
+  boolean changed=false;
+  if(!item.mediaId.equals(resumePrefs.getString("song",""))){editor.putString("song",item.mediaId);changed=true;}
+  if(pos!=resumePrefs.getLong("position",-1)){editor.putLong("position",pos);changed=true;}
+  if(player.getShuffleModeEnabled()!=resumePrefs.getBoolean("shuffle",false)){editor.putBoolean("shuffle",player.getShuffleModeEnabled());changed=true;}
+  if(player.getRepeatMode()!=resumePrefs.getInt("repeat",0)){editor.putInt("repeat",player.getRepeatMode());changed=true;}
+  if(queueChanged||!resumePrefs.contains("queue")){
+   JSONArray ids=new JSONArray();
+   for(int i=0;i<player.getMediaItemCount();i++)ids.put(player.getMediaItemAt(i).mediaId);
+   String queue=ids.toString();
+   if(!queue.equals(resumePrefs.getString("queue",""))){editor.putString("queue",queue);changed=true;}
+  }
+  if(sync)editor.commit();else if(changed)editor.apply();
+ }
+ @Override public void onTaskRemoved(Intent rootIntent){savePlayback(true,true);super.onTaskRemoved(rootIntent);}
  @Override public MediaLibrarySession onGetSession(MediaSession.ControllerInfo c){return session;}
  private void onFoldersChanged(){
   if(player==null||session==null)return;
   player.pause();player.clearMediaItems();
+  if(resumePrefs!=null)resumePrefs.edit().remove("song").remove("position").remove("queue").apply();
   List<MediaItem> songs=Catalog.songs(this);Set<String> albums=new HashSet<>(),artists=new HashSet<>();
   for(MediaItem i:songs){albums.add(String.valueOf(i.mediaMetadata.albumTitle));artists.add(String.valueOf(i.mediaMetadata.artist));}
   session.notifyChildrenChanged("root",3,null);
@@ -33,7 +99,7 @@ public class MusicService extends MediaLibraryService {
   session.notifyChildrenChanged("albums",albums.size(),null);
   session.notifyChildrenChanged("artists",artists.size(),null);
  }
- @Override public void onDestroy(){if(folderPrefs!=null)folderPrefs.unregisterOnSharedPreferenceChangeListener(folderListener);if(session!=null)session.release();if(player!=null)player.release();super.onDestroy();}
+ @Override public void onDestroy(){handler.removeCallbacks(resumeTicker);savePlayback(true,true);if(folderPrefs!=null)folderPrefs.unregisterOnSharedPreferenceChangeListener(folderListener);if(player!=null)player.removeListener(resumeListener);if(session!=null)session.release();if(player!=null)player.release();super.onDestroy();}
  private class Callback implements MediaLibrarySession.Callback {
   @Override public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(MediaLibrarySession s,MediaSession.ControllerInfo c,LibraryParams p){
    return Futures.immediateFuture(LibraryResult.ofItem(Catalog.folder("root","My Music"),p));
