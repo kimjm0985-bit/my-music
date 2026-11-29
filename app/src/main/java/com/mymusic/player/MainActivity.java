@@ -124,12 +124,32 @@ public class MainActivity extends Activity {
     Set<String> keysSet=new TreeSet<>(found.keySet());if(previous!=null)keysSet.addAll(previous);
     List<String> keys=new ArrayList<>(keysSet);String[] labels=new String[keys.size()];boolean[] checked=new boolean[keys.size()];
     for(int i=0;i<keys.size();i++){String key=keys.get(i);labels[i]=Catalog.folderLabel(key)+" ("+found.getOrDefault(key,0)+"곡)";checked[i]=previous==null||previous.contains(key);}
-    new AlertDialog.Builder(this).setTitle("재생할 음악 폴더 선택")
-     .setMultiChoiceItems(labels,checked,(dialog,index,isChecked)->checked[index]=isChecked)
+    LinearLayout dialogHeader=vertical();
+    dialogHeader.setPadding(dp(20),dp(18),dp(20),dp(8));
+    dialogHeader.addView(text("재생할 음악 폴더 선택",20,TEXT,true));
+    gap(dialogHeader,12);
+    LinearLayout bulk=horizontal();
+    Button selectAll=new Button(this);selectAll.setText("전체 선택");
+    Button clearAll=new Button(this);clearAll.setText("전체 해제");
+    bulk.addView(selectAll,new LinearLayout.LayoutParams(0,-2,1));
+    widthGap(bulk,8);
+    bulk.addView(clearAll,new LinearLayout.LayoutParams(0,-2,1));
+    dialogHeader.addView(bulk);
+    TextView selectionCount=text("",12,MUTED,false);dialogHeader.addView(selectionCount);
+    Runnable updateCount=()->{int n=0;for(boolean selected:checked)if(selected)n++;selectionCount.setText(n+" / "+keys.size()+"개 폴더 선택");};
+    updateCount.run();
+    AlertDialog dialog=new AlertDialog.Builder(this).setCustomTitle(dialogHeader)
+     .setMultiChoiceItems(labels,checked,(d,index,isChecked)->{checked[index]=isChecked;updateCount.run();})
      .setNegativeButton("취소",null)
-     .setNeutralButton("전체 폴더",(dialog,which)->applyFolders(null))
-     .setPositiveButton("적용",(dialog,which)->{Set<String> chosen=new HashSet<>();for(int i=0;i<keys.size();i++)if(checked[i])chosen.add(keys.get(i));applyFolders(chosen);})
-     .show();
+     .setPositiveButton("적용",(d,which)->{
+      Set<String> chosen=new HashSet<>();
+      for(int i=0;i<keys.size();i++)if(checked[i])chosen.add(keys.get(i));
+      // All selected means all folders, including folders discovered later.
+      applyFolders(!keys.isEmpty()&&chosen.size()==keys.size()?null:chosen);
+     }).create();
+    dialog.show();
+    selectAll.setOnClickListener(v->{Arrays.fill(checked,true);for(int i=0;i<checked.length;i++)dialog.getListView().setItemChecked(i,true);updateCount.run();});
+    clearAll.setOnClickListener(v->{Arrays.fill(checked,false);for(int i=0;i<checked.length;i++)dialog.getListView().setItemChecked(i,false);updateCount.run();});
    });
   });
  }
